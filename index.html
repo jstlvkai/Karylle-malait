@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Space Defender — Keyboard & Mouse</title>
+  <style>
+    :root{--bg:#020617;--panel:#07122a;--accent:#38bdf8}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,Segoe UI,Arial;background:radial-gradient(circle at 20% 10%, #041228, #020617);color:#e6eef6;display:flex;align-items:center;justify-content:center;min-height:100vh}
+    .wrap{width:min(800px,96vw);max-width:900px;padding:18px}
+    header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+    h1{font-size:18px;margin:0}
+    .panel{background:var(--panel);padding:12px;border-radius:10px;box-shadow:0 6px 20px rgba(2,6,23,0.6)}
+    .controls{display:flex;gap:10px;align-items:center}
+    button{background:var(--accent);color:#012;border:0;padding:8px 12px;border-radius:8px;cursor:pointer}
+    #gameCanvas{display:block;background:#00101b;border-radius:8px;width:100%;height:480px}
+    .meta{display:flex;gap:14px;align-items:center;margin-top:8px}
+    .muted{color:#9fb6c8}
+    @media(max-width:520px){#gameCanvas{height:360px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Space Defender — Keyboard & Mouse</h1>
+      <div class="controls">
+        <button id="startBtn">Start</button>
+        <button id="restartBtn">Restart</button>
+      </div>
+    </header>
+
+    <div class="panel">
+      <canvas id="gameCanvas" width="800" height="480"></canvas>
+      <div class="meta">
+        <div>Score: <strong id="score">0</strong></div>
+        <div>Lives: <strong id="lives">3</strong></div>
+        <div class="muted">Controls: Arrow keys / A,D to move • Mouse move to aim • Space / Left click to shoot</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Space Defender: move with keyboard or mouse, shoot with space or click
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const startBtn = document.getElementById('startBtn');
+    const restartBtn = document.getElementById('restartBtn');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+
+    let width = canvas.width;
+    let height = canvas.height;
+
+    // Game state
+    let running = false;
+    let score = 0;
+    let lives = 3;
+    let lastTime = 0;
+
+    // Player
+    const player = {x: width/2, y: height - 40, radius: 14, speed: 300, aimX: width/2};
+
+    // Controls
+    const keys = {left:false,right:false,shoot:false};
+    let mouseDown = false;
+
+    // Entities
+    const bullets = [];
+    const enemies = [];
+    let spawnTimer = 0;
+    const spawnIntervalStart = 1.2; // seconds
+    let spawnInterval = spawnIntervalStart;
+
+    // Helpers
+    function resizeCanvas(){
+      // keep internal canvas size fixed for logic, but scale visually by CSS
+    }
+
+    function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+
+    function startGame(){
+      running = true;
+      score = 0; lives = 3;
+      scoreEl.textContent = score; livesEl.textContent = lives;
+      enemies.length = 0; bullets.length = 0; spawnTimer = 0; spawnInterval = spawnIntervalStart;
+      lastTime = performance.now();
+      requestAnimationFrame(loop);
+      startBtn.disabled = true;
+    }
+
+    function restartGame(){
+      running = false; startBtn.disabled = false; startGame();
+    }
+
+    function endGame(){
+      running = false;
+      startBtn.disabled = false;
+      // show simple overlay
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0,0,width,height);
+      ctx.fillStyle = '#e6eef6'; ctx.textAlign = 'center'; ctx.font = '24px system-ui';
+      ctx.fillText(`Game Over — Score ${score}`, width/2, height/2 - 10);
+      ctx.font = '14px system-ui'; ctx.fillText('Press Restart to play again', width/2, height/2 + 20);
+    }
+
+    // Shooting
+    function shoot(x,y){
+      bullets.push({x: x || player.x, y: player.y - player.radius - 6, vx: 0, vy: -600, r:4});
+    }
+
+    // Spawn enemy
+    function spawnEnemy(){
+      const ex = Math.random() * (width - 40) + 20;
+      const ew = 18 + Math.random()*18;
+      const speed = 60 + Math.random()*120 + score*0.5;
+      enemies.push({x:ex,y:-ew, w:ew, h:ew, vy: speed});
+    }
+
+    // Update & draw
+    function update(dt){
+      // player movement via keys
+      if (keys.left) player.x -= player.speed * dt;
+      if (keys.right) player.x += player.speed * dt;
+      // mouse aim (smooth)
+      player.x += (player.aimX - player.x) * clamp(dt*12, 0, 1);
+      player.x = clamp(player.x, player.radius, width - player.radius);
+
+      // bullets
+      for (let i = bullets.length -1; i >=0; i--){
+        const b = bullets[i]; b.y += b.vy * dt;
+        if (b.y < -10) bullets.splice(i,1);
+      }
+
+      // enemies
+      for (let i = enemies.length -1; i>=0; i--){
+        const e = enemies[i]; e.y += e.vy * dt;
+        // collision with player
+        const dx = e.x - player.x; const dy = e.y - player.y; if (Math.hypot(dx,dy) < e.w/2 + player.radius){
+          enemies.splice(i,1); lives--; livesEl.textContent = lives; if (lives <= 0){ endGame(); }
+          continue;
+        }
+        // bullets collide
+        let hit = false;
+        for (let j = bullets.length-1; j>=0; j--){
+          const b = bullets[j]; const dist = Math.hypot(b.x - e.x, b.y - e.y);
+          if (dist < e.w/2 + b.r){ bullets.splice(j,1); hit=true; break; }
+        }
+        if (hit){ enemies.splice(i,1); score += 10; scoreEl.textContent = score; continue; }
+        // off screen
+        if (e.y > height + 50){ enemies.splice(i,1); }
+      }
+
+      // spawn
+      spawnTimer += dt;
+      if (spawnTimer >= spawnInterval){ spawnTimer = 0; spawnEnemy(); // gradually increase difficulty
+        spawnInterval = Math.max(0.35, spawnIntervalStart - score*0.002);
+      }
+
+      // auto-shoot when mouse held
+      if (mouseDown){ // limit fire rate
+        if (!player._lastShot || performance.now() - player._lastShot > 160){ shoot(player.x); player._lastShot = performance.now(); }
+      }
+    }
+
+    function draw(){
+      // clear
+      ctx.clearRect(0,0,width,height);
+      // stars background
+      ctx.fillStyle = '#00131b'; ctx.fillRect(0,0,width,height);
+      for (let i=0;i<60;i++){ const sx = (i*47+ (score%100))%width; const sy = ((i*23+score)%height); ctx.fillStyle = 'rgba(255,255,255,0.02)'; ctx.fillRect(sx,sy,1,1); }
+
+      // player
+      ctx.beginPath(); ctx.fillStyle = '#7dd3fc'; ctx.arc(player.x, player.y, player.radius,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#002b36'; ctx.fillRect(player.x-6, player.y-2,12,4);
+
+      // bullets
+      for (const b of bullets){ ctx.beginPath(); ctx.fillStyle = '#9be7ff'; ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fill(); }
+
+      // enemies
+      for (const e of enemies){ ctx.fillStyle = '#fb7185'; ctx.fillRect(e.x - e.w/2, e.y - e.h/2, e.w, e.h); }
+    }
+
+    function loop(ts){
+      if (!running) return;
+      const dt = Math.min(0.05, (ts - lastTime) / 1000); lastTime = ts;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    // Input handlers
+    window.addEventListener('keydown', (e)=>{
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A'){ keys.left = true; }
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D'){ keys.right = true; }
+      if (e.code === 'Space'){ // shoot
+        e.preventDefault(); shoot();
+      }
+      if (e.key === 'Enter' && !running){ startGame(); }
+    });
+    window.addEventListener('keyup', (e)=>{
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A'){ keys.left = false; }
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D'){ keys.right = false; }
+    });
+
+    canvas.addEventListener('mousemove', (e)=>{
+      const rect = canvas.getBoundingClientRect();
+      const mx = (e.clientX - rect.left) * (width / rect.width);
+      player.aimX = clamp(mx, player.radius, width - player.radius);
+      // also move player directly with mouse (optional): uncomment to follow mouse exactly
+      // player.x = player.aimX;
+    });
+
+    canvas.addEventListener('mousedown', (e)=>{ mouseDown = true; shoot(player.aimX); });
+    window.addEventListener('mouseup', ()=>{ mouseDown = false; });
+
+    // Buttons
+    startBtn.addEventListener('click', ()=>{ if (!running) startGame(); });
+    restartBtn.addEventListener('click', ()=>{ restartGame(); });
+
+    // init draw
+    draw();
+  </script>
+</body>
+</html>
